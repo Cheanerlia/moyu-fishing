@@ -37,6 +37,8 @@ class MainWindow(QWidget):
         self.boss_active = False
         self.boss_screen = boss_mod.BossScreen()
         self.boss_screen.exit_requested.connect(self.close)
+        self.boss_screen.build_completed.connect(self._build_completed)
+        self.boss_screen.code_fish_caught.connect(self._code_fish_caught)
         self._hotkey = None
         if enable_hotkey:
             # RegisterHotKey 走 Qt 事件循环，回调直接在 GUI 主线程执行
@@ -79,6 +81,12 @@ class MainWindow(QWidget):
                 d[1], d[0] = -10, self.rng.uniform(0, self.width())
 
     # ---------- 输入 ----------
+
+    def _build_completed(self, result):
+        self.game.apply_build_result(result, time.monotonic())
+
+    def _code_fish_caught(self):
+        self.game.catch_code_fish(time.monotonic())
 
     def toggle_boss(self):
         """Ctrl+Alt+B：游戏 <-> 假编译界面。暂停期间游戏时间平移补偿。"""
@@ -274,11 +282,23 @@ class MainWindow(QWidget):
         remain = max(0, int(self.game.weather_until - time.monotonic()))
         p.drawText(20, 30, f"💰 {self.game.store['coins']}   🎣 {self.game.rod.name}"
                            f"   📍 {self.game.spot.name}   🌦 {self.game.weather}({remain}s)"
-                           f"   🔥 连钓 {self.game.streak}")
+                           f"   🔥 连钓 {self.game.streak}   💻 绩效 {self.game.store['performance']}")
         s = self.game.stats
         p.setFont(QFont("Microsoft YaHei", 11))
         p.drawText(20, 54, f"甩竿 {s['casts']}   钓获 {s['caught']}   跑鱼 {s['miss']}"
                            f"   累计赚取 {s['earned']}")
+        effects = self.game.store["effects"]
+        labels = []
+        if effects["lucky_casts"]:
+            labels.append(f"✨ 传说加成 {effects['lucky_casts']} 竿")
+        if effects["qte_bonus"]:
+            labels.append("⚔ 下次拉扯 +2 秒")
+        if effects["boot_casts"]:
+            labels.append(f"🥾 旧靴子加成 {effects['boot_casts']} 竿")
+        if labels:
+            p.setPen(QColor("#ffd54f"))
+            p.drawText(20, 76, "   ".join(labels))
+        p.setPen(Qt.white)
         p.drawText(20, self.height() - 16,
                    "1/2/3 切换/解锁钓场    U 渔具店与成就    Ctrl+Alt+B 老板键    Esc 退出")
 
@@ -312,7 +332,7 @@ class MainWindow(QWidget):
         p.setBrush(QColor("#69f0ae"))
         p.drawRect(QRectF(cx, top + 240, 400 * g.fight_hits / g.fight_need, 16))
         left = max(0.0, g.fight_deadline - time.monotonic())  # 剩余时间（红）
-        total = FIGHT[fish.rarity][1]
+        total = g.fight_total or FIGHT[fish.rarity][1]
         p.setBrush(QColor(255, 255, 255, 60))
         p.drawRect(QRectF(cx, top + 266, 400, 10))
         p.setBrush(QColor("#ff5555"))
@@ -326,6 +346,8 @@ class MainWindow(QWidget):
         entries = {}
         for fid, _ in self.game.spot.pool:
             entries[fid] = FISH[fid]  # 去重且保持顺序
+        if "codefish" in self.game.store["dex"]:
+            entries["codefish"] = FISH["codefish"]  # 隐藏鱼捕获后在各钓场图鉴可见
         x = self.width() - 290
         height = 66 + len(entries) * 26
         p.setPen(Qt.NoPen)

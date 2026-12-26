@@ -33,6 +33,16 @@ class SaveTest(unittest.TestCase):
         self.assertEqual(store, save_mod.DEFAULT)
         self.assertIsNot(store, save_mod.DEFAULT)  # 是副本，改它不会污染默认值
 
+    def test_old_save_gets_build_fields(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write('{"coins": 88, "stats": {"caught": 2}}')
+        store = save_mod.load(self.path)
+        self.assertEqual(store["coins"], 88)
+        self.assertEqual(store["stats"]["caught"], 2)
+        self.assertEqual(store["performance"], 0)
+        self.assertEqual(store["effects"]["lucky_casts"], 0)
+        self.assertEqual(store["build_stats"]["succeeded"], 0)
+
     def test_default_isolation(self):
         a = save_mod.load(self.path)
         a["coins"] = 999

@@ -74,5 +74,34 @@ class UiSmokeTest(unittest.TestCase):
             tmp.cleanup()
 
 
+    def test_boss_interactions_reach_fishing_game(self):
+        from PyQt5.QtCore import QEvent, Qt
+        from PyQt5.QtGui import QKeyEvent
+        from moyu import save as save_mod
+        from moyu.ui import MainWindow
+
+        tmp = tempfile.TemporaryDirectory()
+        save_mod.config.SAVE_PATH = os.path.join(tmp.name, "save.json")
+        try:
+            app = QApplication.instance() or QApplication([])
+            w = MainWindow(enable_hotkey=False)
+            w.toggle_boss()
+            w.boss_screen.build.code_fish_at = 0
+            w.boss_screen.tick()
+            event = QKeyEvent(QEvent.KeyPress, Qt.Key_F, Qt.NoModifier)
+            w.boss_screen.keyPressEvent(event)
+            self.assertIn("codefish", w.game.store["dex"])
+            self.assertIn("code", w.game.store["achievements"])
+            w.boss_screen.build_completed.emit(
+                {"kind": "clean", "performance": 25, "fixed": 3})
+            self.assertEqual(w.game.store["performance"], 25)
+            self.assertEqual(w.game.store["effects"]["lucky_casts"], 3)
+            w.toggle_boss()
+            app.processEvents()
+            w.close()
+        finally:
+            tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

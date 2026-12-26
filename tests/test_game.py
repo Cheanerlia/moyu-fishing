@@ -163,6 +163,50 @@ class FightTest(unittest.TestCase):
         self.assertEqual(g.stats["miss"], 1)
 
 
+class BuildResultTest(unittest.TestCase):
+    def test_clean_build_adds_performance_and_lucky_casts(self):
+        g = make_game()
+        base = dict((f.id, w) for f, w in g.pool())
+        g.apply_build_result({"kind": "clean", "performance": 25, "fixed": 4}, 0.0)
+        boosted = dict((f.id, w) for f, w in g.pool())
+        self.assertEqual(g.store["performance"], 25)
+        self.assertEqual(g.store["build_stats"]["succeeded"], 1)
+        self.assertEqual(boosted["koi"], base["koi"] * 5)
+        g.press(0.0)
+        g.release(0.1)
+        self.assertEqual(g.store["effects"]["lucky_casts"], 2)
+
+    def test_warning_build_extends_next_fight(self):
+        g = make_game()
+        g.apply_build_result({"kind": "warnings", "performance": 12, "fixed": 2}, 0.0)
+        g.pool = lambda: [(FISH["koi"], 1.0)]
+        g.press(0.0)
+        g.release(0.1)
+        t = drive_to_bite(g, 0.1)
+        g.press(t + 0.05)
+        self.assertEqual(g.state, "fight")
+        self.assertEqual(g.fight_total, FIGHT["传说"][1] + 2)
+        self.assertEqual(g.store["effects"]["qte_bonus"], 0)
+
+    def test_failed_build_boosts_boot_for_three_casts(self):
+        g = make_game()
+        base = dict((f.id, w) for f, w in g.pool())
+        g.apply_build_result({"kind": "failed", "performance": 3, "fixed": 0}, 0.0)
+        boosted = dict((f.id, w) for f, w in g.pool())
+        self.assertEqual(boosted["boot"], base["boot"] * 12)
+        self.assertEqual(g.store["effects"]["boot_casts"], 3)
+        self.assertEqual(g.store["build_stats"]["failed"], 1)
+
+    def test_code_fish_uses_normal_dex_and_achievement(self):
+        g = make_game()
+        g.catch_code_fish(0.0)
+        self.assertEqual(g.state, "caught")
+        self.assertEqual(g.caught["fish"].id, "codefish")
+        self.assertIn("codefish", g.store["dex"])
+        self.assertIn("code", g.store["achievements"])
+        self.assertNotIn("codefish", [f.id for f, _ in g.pool()])  # 不进入普通鱼池
+
+
 class PauseTest(unittest.TestCase):
     def test_pause_freezes_and_resume_shifts(self):
         g = make_game()

@@ -40,6 +40,7 @@ class Game:
         self.hooked = None        # 咬钩抽中的鱼（拉扯对象）
         self.fight_hits = 0       # 有效交替点击次数
         self.fight_need = 0
+        self.fight_total = 0.0    # 本场拉扯总时长（编译奖励可 +2 秒）
         self.fight_next = None    # 下一键："L"/"R"，None = 任意键开始
         self._fight_until = 0.0
         self._paused_at = None
@@ -107,6 +108,10 @@ class Game:
             self.state = "waiting"
             self._bite_at = now + self.rng.uniform(*self.CAST_WAIT) * self.rod.wait_mul
             self.stats["casts"] += 1
+            effects = self.store["effects"]
+            for key in ("lucky_casts", "boot_casts"):
+                if effects[key] > 0:
+                    effects[key] -= 1
             self.dirty = True
 
     def pause(self, now):
@@ -136,6 +141,11 @@ class Game:
             if fish.rarity in ("史诗", "传说"):
                 w *= 1 + self.rod.boost
             w *= fish.boost.get(self.weather, 1)
+            effects = self.store["effects"]
+            if fish.rarity == "传说" and effects["lucky_casts"] > 0:
+                w *= 5
+            if fish.id == "boot" and effects["boot_casts"] > 0:
+                w *= 12
             out.append((fish, w))
         return out
 
@@ -145,6 +155,11 @@ class Game:
         self.hooked = self.rng.choices(fishes, weights=weights)[0]
         if self.hooked.rarity in FIGHT:
             self.fight_need, seconds = FIGHT[self.hooked.rarity]
+            effects = self.store["effects"]
+            if effects["qte_bonus"] > 0:
+                seconds += 2.0
+                effects["qte_bonus"] -= 1
+            self.fight_total = seconds
             self.fight_hits = 0
             self.fight_next = None
             self._fight_until = now + seconds
@@ -228,6 +243,33 @@ class Game:
             self.notice(f"金币不足：【{rod.name}】需要 {rod.cost} 金币", now)
         self.dirty = True
 
+    def apply_build_result(self, result, now):
+        """把编译结果转成按竿数消耗的钓鱼效果，暂停不会消耗效果。"""
+        kind = result.get("kind", "failed")
+        reward = result.get("performance", 0)
+        self.store["performance"] += reward
+        stats = self.store["build_stats"]
+        stats["fixed"] += result.get("fixed", 0)
+        if kind == "failed":
+            stats["failed"] += 1
+            self.store["effects"]["boot_casts"] = 3
+            text = f"构建失败：绩效 +{reward}；下 3 竿旧靴子权重提升"
+        else:
+            stats["succeeded"] += 1
+            if kind == "clean":
+                self.store["effects"]["lucky_casts"] = 3
+                text = f"构建完成：绩效 +{reward}；下 3 竿传说鱼权重提升"
+            else:
+                self.store["effects"]["qte_bonus"] = 1
+                text = f"构建完成（有警告）：绩效 +{reward}；下次拉扯 +2 秒"
+        self.notice(text, now, duration=4.0)
+        self.dirty = True
+
+    def catch_code_fish(self, now):
+        """在编译窗口按 F 捕获隐藏鱼，复用正常钓获与图鉴逻辑。"""
+        self.hooked = FISH["codefish"]
+        self._land(now)
+
     def _achievements(self, now):
         got = self.store["achievements"]
         stats = self.stats
@@ -253,5 +295,7 @@ class Game:
         if self.caught:
             if self.caught["fish"].rarity == "传说":
                 unlock("legend")
+            if self.caught["fish"].id == "codefish":
+                unlock("code")
             if self.caught["size"] >= 80:
                 unlock("giant")

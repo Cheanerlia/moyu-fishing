@@ -13,6 +13,9 @@ DEFAULT = {
     "dex": {},           # fish_id -> {"n": 条数, "max": 最大尺寸cm}
     "stats": {"casts": 0, "caught": 0, "miss": 0, "earned": 0, "best_streak": 0},
     "achievements": [],
+    "performance": 0,     # 编译小游戏产出的第二套统计，不替代金币
+    "build_stats": {"succeeded": 0, "failed": 0, "fixed": 0},
+    "effects": {"lucky_casts": 0, "qte_bonus": 0, "boot_casts": 0},
 }
 
 
@@ -23,8 +26,8 @@ def load(path=None):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         for key, value in data.items():
-            if key == "stats" and isinstance(value, dict):
-                store["stats"].update(value)
+            if key in ("stats", "build_stats", "effects") and isinstance(value, dict):
+                store[key].update(value)
             elif key in store:
                 store[key] = value
     except Exception:

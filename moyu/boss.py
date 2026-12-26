@@ -1,19 +1,22 @@
-"""全局老板键：Ctrl+Alt+B 呼出全屏假编译界面，再按恢复游戏。
+"""全局老板键与可交互的编译窗口。
 
 热键用 Windows 原生 RegisterHotKey（ctypes，零第三方依赖）：
 - 系统把 WM_HOTKEY 投递进 Qt 事件循环，QAbstractNativeEventFilter 拦截，
   回调直接运行在 GUI 主线程，无需跨线程信号。
-- RegisterHotKey 是正规系统热键，不做键盘钩子，比 keyboard 库更轻量。
-- 伪装界面是纯编译日志，不出现任何游戏相关文字，Esc 直接退出整个程序。
-- 热键注册失败（如被其他程序占用）时静默禁用，不影响游戏本体。
+- RegisterHotKey 是正规系统热键，不做键盘钩子；修复按键只在窗口有焦点时生效。
+- 钓鱼暂停由 MainWindow 负责，编译小游戏由独立的 BuildGame 状态机负责。
+- 所有编译日志本地生成，不读取真实项目；Esc 直接退出整个程序。
 """
 import ctypes
 import ctypes.wintypes as wt
 import random
+import time
 
 from PyQt5.QtCore import QAbstractNativeEventFilter, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPainter
 from PyQt5.QtWidgets import QApplication, QWidget
+
+from .build_game import BuildGame
 
 HOTKEY = "Ctrl+Alt+B"
 HOTKEY_ID = 0xF150  # 任意全局唯一 ID
@@ -69,70 +72,102 @@ def uninstall_hotkey(window, filt):
         pass
 
 
-FILES = ["main.c", "bms_core.c", "can_drv.c", "soc_est.c", "uds_diag.c",
-         "app_task.c", "pwm_out.c", "ntc_temp.c", "relay_ctrl.c", "eeprom.c"]
-
-
-def make_line(progress, rng):
-    f, r = rng.choice(FILES), rng.random()
-    if r < 0.6:
-        return f"arm-none-eabi-gcc -c -O2 -mcpu=cortex-m4 {f} -o build/{f[:-2]}.o"
-    if r < 0.8:
-        return f"{f}:{rng.randint(20, 900)}:21: warning: unused variable 'tmp' [-Wunused-variable]"
-    if r < 0.95:
-        return f"[{int(progress):3d}%] Building C object CMakeFiles/app.dir/{f}.obj"
-    return "arm-none-eabi-ld -T stm32f407.ld build/*.o -o app.elf"
-
-
 class BossScreen(QWidget):
-    """全屏假编译窗口。显示/隐藏由主窗口控制，自身只负责滚动日志。"""
+    """外观是编译终端，实际可修警告、解决冲突并捕获隐藏代码鱼。"""
 
     exit_requested = pyqtSignal()
+    build_completed = pyqtSignal(dict)
+    code_fish_caught = pyqtSignal()
+
+    ISSUE_HINTS = {
+        "U": "U  clean unused variable",
+        "S": "S  insert missing semicolon",
+        "N": "N  add null guard",
+        "M": "alternate Left / Right to resolve merge conflict",
+    }
 
     def __init__(self):
         super().__init__()
         self.setWindowTitle("MSBuild Console")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.lines = []
-        self.progress = 0.0
-        self.rng = random.Random()
+        self.build = BuildGame(random.Random())
         timer = QTimer(self)
         timer.timeout.connect(self.tick)
         timer.start(120)
 
+    @property
+    def lines(self):
+        return self.build.lines
+
+    @property
+    def progress(self):
+        return self.build.progress
+
+    def _dispatch(self, events):
+        for name, payload in events:
+            if name == "build_result":
+                self.build_completed.emit(payload)
+            elif name == "code_fish":
+                self.code_fish_caught.emit()
+
     def tick(self):
         if not self.isVisible():
             return
-        self.lines += [make_line(self.progress, self.rng)
-                       for _ in range(self.rng.randint(1, 3))]
-        self.lines = self.lines[-500:]
-        self.progress += self.rng.uniform(0.05, 0.4)
-        if self.progress >= 100:
-            self.lines += ["Linking app.elf ...",
-                           "Build succeeded. 0 Error(s), 3 Warning(s)", ""]
-            self.progress = 0
+        self._dispatch(self.build.tick(time.monotonic()))
         self.update()
 
     def showFullScreen(self):
+        self.build.resume(time.monotonic())
         super().showFullScreen()
         self.setFocus()
+
+    def hideEvent(self, e):
+        self.build.pause(time.monotonic())
+        super().hideEvent(e)
 
     def paintEvent(self, _):
         p = QPainter(self)
         w, h = self.width(), self.height()
         p.fillRect(self.rect(), QColor("#0c0c0c"))
         p.setFont(QFont("Consolas", 11))
-        rows = (h - 60) // 20
+        rows = (h - 110) // 20
         for i, line in enumerate(self.lines[-rows:]):
-            color = "#e8c07a" if "warning" in line else "#9cdcfe" if "%" in line else "#d4d4d4"
+            if "><>" in line:
+                color = "#69f0ae"
+            elif "error" in line or "FAILED" in line:
+                color = "#f48771"
+            elif "warning" in line:
+                color = "#e8c07a"
+            else:
+                color = "#9cdcfe" if "%" in line else "#d4d4d4"
             p.setPen(QColor(color))
             p.drawText(20, 30 + i * 20, line)
+
+        if self.build.code_fish_active:
+            p.setPen(QColor("#69f0ae"))
+            p.drawText(20, h - 72, "><>  optional symbol 'weekend'  [F] fetch")
+        elif self.build.active:
+            p.setPen(QColor("#e8c07a"))
+            hint = self.ISSUE_HINTS[self.build.active["kind"]]
+            p.drawText(20, h - 72, "pending: " + hint)
+        p.setPen(QColor("#a0a0a0"))
+        p.drawText(20, h - 48,
+                   "U clean | S semicolon | N null guard | Left/Right merge | F fetch | Esc exit")
         p.setPen(Qt.white)
         p.setFont(QFont("Consolas", 12))
         p.drawText(20, h - 25,
                    f"[{'=' * (int(self.progress) // 4):<25}] {int(self.progress)}%")
 
     def keyPressEvent(self, e):
+        if e.isAutoRepeat():
+            return
         if e.key() == Qt.Key_Escape:
             self.exit_requested.emit()
+            return
+        keys = {Qt.Key_U: "U", Qt.Key_S: "S", Qt.Key_N: "N", Qt.Key_F: "F",
+                Qt.Key_Left: "L", Qt.Key_Right: "R"}
+        key = keys.get(e.key())
+        if key:
+            self._dispatch(self.build.press(key, time.monotonic()))
+            self.update()

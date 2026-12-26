@@ -17,10 +17,10 @@ if (!$SkipDeps) {
 }
 
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v
-if ($LASTEXITCODE -ne 0) { throw "测试未通过，取消打包" }
+if ($LASTEXITCODE -ne 0) { throw "Tests failed; build cancelled" }
 
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed `
     --name MoyuFishing app.pyw
 
-Write-Host "产物: dist\MoyuFishing.exe"
+Write-Host "Artifact: dist\MoyuFishing.exe"
 Get-FileHash dist\MoyuFishing.exe -Algorithm SHA256
